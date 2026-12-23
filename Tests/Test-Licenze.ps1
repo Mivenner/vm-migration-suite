@@ -126,14 +126,24 @@ try {
     $c = Test-MigConsumptionAllowed -LicenseState $tecState -DataFolder $dataFolder -Fingerprint 'PC-QUALSIASI' -Today $oggi.AddDays(90)
     Assert-Eq 'Tecnico: sempre consentito' 'True' $c.Consentito
 
-    # Record manomesso: firma HMAC non valida
+    # Record manomesso: firma HMAC non valida. Esistono due copie (legacy
+    # consumo.json + per-licenza consumo-<hash>.json): manometterne una
+    # qualsiasi deve essere rilevato.
     $recPath = Join-Path $dataFolder 'consumo.json'
+    $perLicPath = (Get-ChildItem -LiteralPath $dataFolder -Filter 'consumo-*.json' | Select-Object -First 1).FullName
+    Assert-Eq 'record consumo per-licenza scritto' 'True' ([bool]$perLicPath)
     $rec = Get-Content -LiteralPath $recPath -Raw | ConvertFrom-Json
     $rec.impronta_pc = 'PC-DESTINAZIONE-2'
     $rec | ConvertTo-Json | Set-Content -LiteralPath $recPath -Encoding UTF8
-    Assert-Throws 'record manomesso rilevato' { Test-MigConsumptionAllowed -LicenseState $casaState -DataFolder $dataFolder -Fingerprint 'PC-DESTINAZIONE-2' -Today $oggi } 'non autentico'
-
-    Assert-Eq 'record consumo per-licenza scritto' 'True' ((Get-ChildItem -LiteralPath $dataFolder -Filter 'consumo-*.json').Count -ge 1)
+    Assert-Throws 'record legacy manomesso rilevato' { Test-MigConsumptionAllowed -LicenseState $casaState -DataFolder $dataFolder -Fingerprint 'PC-DESTINAZIONE-2' -Today $oggi } 'non autentico'
+    Copy-Item -LiteralPath $perLicPath -Destination $recPath -Force
+    $rec = Get-Content -LiteralPath $perLicPath -Raw | ConvertFrom-Json
+    $rec.impronta_pc = 'PC-DESTINAZIONE-2'
+    $rec | ConvertTo-Json | Set-Content -LiteralPath $perLicPath -Encoding UTF8
+    Assert-Throws 'record per-licenza manomesso rilevato' { Test-MigConsumptionAllowed -LicenseState $casaState -DataFolder $dataFolder -Fingerprint 'PC-DESTINAZIONE-2' -Today $oggi } 'non autentico'
+    Copy-Item -LiteralPath $recPath -Destination $perLicPath -Force
+    $c = Test-MigConsumptionAllowed -LicenseState $casaState -DataFolder $dataFolder -Fingerprint 'PC-DESTINAZIONE-1' -Today $oggi
+    Assert-Eq 'record ripristinato: stesso PC consentito' 'True' $c.Consentito
     Write-Host 'Importazione licenza'
     $imp = Import-MigLicense -Path $tecPath -DataFolder $dataFolder -PublicKey $testPub
     Assert-Eq 'licenza copiata in licenze/' 'True' (Test-Path -LiteralPath $imp.Percorso)

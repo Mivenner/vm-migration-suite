@@ -2109,18 +2109,28 @@ function Assert-MigConsumptionWritable {
 }
 function Get-MigConsumptionRecord {
     param([Parameter(Mandatory)][string]$DataFolder, [Parameter(Mandatory)]$License)
-    $path = Get-MigConsumptionPath -DataFolder $DataFolder -License $License
-    if (-not (Test-Path -LiteralPath $path)) { $legacy = Join-Path $DataFolder 'consumo.json'; if (Test-Path -LiteralPath $legacy) { $path = $legacy } else { return $null } }
-    try { $rec = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json } catch { throw 'Record di consumo illeggibile: contatta il supporto.' }
-    if ([string]$rec.licenza_id -ne [string]$License.id) { return $null }   # record di un'altra licenza: ignorato
-    $canon = "VMIG-CONSUMO|v1|$($rec.licenza_id)|$($rec.impronta_pc)|$($rec.primo_import)|$($rec.finestra_giorni)|$($rec.ultimo_accesso)"
-    $h = New-Object System.Security.Cryptography.HMACSHA256 (, (Get-MigConsumptionKey -License $License))
-    try { $expected = [Convert]::ToBase64String($h.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($canon))) } finally { $h.Dispose() }
-    $given = $null; try { $given = [Convert]::FromBase64String([string]$rec.firma) } catch {}
-    if (-not $given -or -not (Test-MigFixedTimeEquals $given ([Convert]::FromBase64String($expected)))) {
-        throw 'Record di consumo non autentico (modificato): la migrazione Casa risulta gia'' utilizzata. Contatta il supporto se ritieni sia un errore.'
+    # Valida TUTTE le copie presenti del record di questa licenza (per-licenza
+    # autorevole + copia legacy consumo.json): manometterne una qualsiasi deve
+    # essere rilevato, non aggirato leggendo solo l'altra. Fail-closed.
+    $paths = @()
+    $perLicense = Get-MigConsumptionPath -DataFolder $DataFolder -License $License
+    if (Test-Path -LiteralPath $perLicense) { $paths += $perLicense }
+    $legacy = Join-Path $DataFolder 'consumo.json'
+    if (Test-Path -LiteralPath $legacy) { $paths += $legacy }
+    $found = $null
+    foreach ($path in $paths) {
+        try { $rec = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json } catch { throw 'Record di consumo illeggibile: contatta il supporto.' }
+        if ([string]$rec.licenza_id -ne [string]$License.id) { continue }   # record di un'altra licenza: ignorato
+        $canon = "VMIG-CONSUMO|v1|$($rec.licenza_id)|$($rec.impronta_pc)|$($rec.primo_import)|$($rec.finestra_giorni)|$($rec.ultimo_accesso)"
+        $h = New-Object System.Security.Cryptography.HMACSHA256 (, (Get-MigConsumptionKey -License $License))
+        try { $expected = [Convert]::ToBase64String($h.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($canon))) } finally { $h.Dispose() }
+        $given = $null; try { $given = [Convert]::FromBase64String([string]$rec.firma) } catch {}
+        if (-not $given -or -not (Test-MigFixedTimeEquals $given ([Convert]::FromBase64String($expected)))) {
+            throw 'Record di consumo non autentico (modificato): la migrazione Casa risulta gia'' utilizzata. Contatta il supporto se ritieni sia un errore.'
+        }
+        if (-not $found) { $found = $rec }   # il per-licenza (primo) resta autorevole
     }
-    return $rec
+    return $found
 }
 
 function Test-MigConsumptionAllowed {
