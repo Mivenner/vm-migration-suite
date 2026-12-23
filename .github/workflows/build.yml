@@ -4,6 +4,7 @@ on:
   push:
     branches: [ main ]
     tags: [ 'v*' ]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -22,6 +23,24 @@ jobs:
       - name: Test motore (protocollo LAN in loopback)
         shell: pwsh
         run: .\Tests\Test-Engine.Unit.ps1
+      - name: Test backup pre-importazione
+        shell: pwsh
+        run: .\Tests\Test-Backup.ps1
+
+      - name: Test canale LAN cifrato
+        shell: pwsh
+        run: .\Tests\Test-CanaleCifrato.ps1
+
+      - name: Test controllo software
+        shell: pwsh
+        run: .\Tests\Test-Software.ps1
+
+      - name: Test licenze
+        shell: pwsh
+        run: .\Tests\Test-Licenze.ps1
+      - name: Test sicurezza pacchetti
+        shell: pwsh
+        run: .\Tests\Test-Sicurezza.ps1
 
       - name: Installa Inno Setup 6
         shell: pwsh
@@ -31,12 +50,11 @@ jobs:
         shell: powershell
         run: |
           Set-ExecutionPolicy -Scope Process Bypass -Force
-          $v = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF.Substring(11) } else { '3.0.' + $env:GITHUB_RUN_NUMBER }
+          # La versione vive nel motore: la CI la legge da li' (il tag v* deve coincidere)
+          $m = Select-String -LiteralPath VMMigration.Engine.psm1 -Pattern "MigVersion\s*=\s*'([0-9.]+)'" | Select-Object -First 1
+          $v = $m.Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF -like 'refs/tags/v*' -and $env:GITHUB_REF.Substring(11) -ne $v) { throw "Tag $($env:GITHUB_REF) diverso dalla versione del motore $v" }
           .\Build.ps1 -Version $v
-          Compress-Archive -Path dist\* -DestinationPath "dist\VMMigrationSuite_Portable_$v.zip" -Force
-          # Copie con nome fisso per il link stabile ".../releases/latest/download/..."
-          Copy-Item "dist\VMMigrationSuite_Portable_$v.zip" dist\VMMigrationSuite_Portable.zip -Force
-          Get-ChildItem dist\VMMigrationSuite_Setup_*.exe | Select-Object -First 1 | Copy-Item -Destination dist\VMMigrationSuite_Setup.exe -Force
           "VERSIONE=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Carica artefatti
@@ -46,32 +64,22 @@ jobs:
           path: |
             dist/VMMigrationSuite.exe
             dist/VMMigrationSuite_Portable_*.zip
+            dist/VMMigrationSuite_Portable_*.zip.sha256
             dist/VMMigrationSuite_Setup_*.exe
+            dist/VMMigrationSuite_Setup_*.exe.sha256
 
-      - name: Aggiorna release "latest" (ultima build di main)
-        if: github.ref == 'refs/heads/main'
-        shell: pwsh
-        run: |
-          git config user.name "github-actions"; git config user.email "actions@github.com"
-          git tag -f latest; git push -f origin latest
-
-      - name: Pubblica/aggiorna release "latest"
-        if: github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest
-          name: "Ultima build (${{ env.VERSIONE }})"
-          body: "Build automatica dall'ultimo commit su main. Link fissi: VMMigrationSuite_Portable.zip (exe + file, nessuna installazione) e VMMigrationSuite_Setup.exe (installer)."
-          prerelease: false
-          make_latest: true
-          files: |
-            dist/VMMigrationSuite_Portable.zip
-            dist/VMMigrationSuite_Setup.exe
-
-      - name: Release (solo per tag v*)
+      - name: Release anteprima (solo per tag v*)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: VM Migration Suite ${{ env.VERSIONE }} — anteprima
+          body_path: RELEASE-NOTES.md
+          prerelease: true
+          make_latest: false
           files: |
             dist/VMMigrationSuite_Portable_*.zip
+            dist/VMMigrationSuite_Portable_*.zip.sha256
             dist/VMMigrationSuite_Setup_*.exe
+            dist/VMMigrationSuite_Setup_*.exe.sha256
+            LICENSE
+            RELEASE-NOTES.md

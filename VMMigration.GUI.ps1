@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    VM Migration Suite - Interfaccia grafica (WPF) v3.0
+    VM Migration Suite - Interfaccia grafica (WPF) v3.2.0
 .DESCRIPTION
     Wizard in 4 passi: Modalita' -> Configurazione -> Esecuzione -> Riepilogo.
     Tutto il lavoro pesante gira in un runspace separato: la finestra resta reattiva,
@@ -101,7 +101,7 @@ function Set-Step([int]$n) {
             switch ($script:Mode) {
                 'Export'  { $ui.pnlExport.Visibility = 'Visible';  $ui.lblStepTitle.Text = 'Passo 2 di 4 - Configura esportazione';  $ui.btnNext.Content = 'Avvia esportazione'; if (-not $script:Profiles) { Load-Profiles } ; Update-FreeSpace }
                 'Import'  { $ui.pnlImport.Visibility = 'Visible';  $ui.lblStepTitle.Text = 'Passo 2 di 4 - Configura importazione';  $ui.btnNext.Content = 'Avvia importazione'; if ($ui.cmbTargetUsers.Items.Count -eq 0) { Load-TargetUsers } }
-                'Receive' { $ui.pnlReceive.Visibility = 'Visible'; $ui.lblStepTitle.Text = 'Passo 2 di 4 - Ricezione dalla rete';   $ui.btnNext.Content = 'Mettiti in ascolto'; if ($ui.lblPairCode.Text -eq '------') { New-Code } ; $ui.lblRecvIps.Text = 'Questo PC: ' + $env:COMPUTERNAME + '  -  IP: ' + ((Get-MigLocalIPs) -join ', ') }
+                'Receive' { $ui.pnlReceive.Visibility = 'Visible'; $ui.lblStepTitle.Text = 'Passo 2 di 4 - Ricezione dalla rete';   $ui.btnNext.Content = 'Mettiti in ascolto'; if ($ui.lblPairCode.Text -like '----*') { New-Code } ; $ui.lblRecvIps.Text = 'Questo PC: ' + $env:COMPUTERNAME + '  -  IP: ' + ((Get-MigLocalIPs) -join ', ') }
                 'Send'    { $ui.pnlSend.Visibility = 'Visible';    $ui.lblStepTitle.Text = 'Passo 2 di 4 - Invio via rete';         $ui.btnNext.Content = 'Invia' }
             }
         }
@@ -178,6 +178,68 @@ function Show-Manifest([string]$Path) {
         if (@($m.Copie | Where-Object DataSet -eq '_Extra').Count -gt 0) { [void]$ui.pnlImportSets.Children.Add((New-Check '_Extra' 'Cartelle aggiuntive (-> Desktop\Cartelle migrate)' $true $null)) }
         return $true
     } catch { $ui.lblManifest.Text = "Pacchetto non valido: $($_.Exception.Message)"; $ui.pnlImportSets.Children.Clear(); return $false }
+}
+
+# --- Licenza e software -------------------------------------------------------------------------
+function Update-LicenseLabel {
+    try {
+        $st = Get-MigLicenseState
+        $script:LicenseState = $st
+        switch ($st.Livello) {
+            'casa'    { $ui.lblLicense.Text = "Licenza: Casa - $($st.Licenza.nome) (1 migrazione, re-import sullo stesso PC per 30 giorni)"; $ui.lblLicenseHint.Text = 'Trasferimento completo sbloccato per una migrazione verso un PC di destinazione.' }
+            'tecnico' { $ui.lblLicense.Text = "Licenza: Tecnico - $($st.Licenza.nome) (migrazioni illimitate, scade il $(ConvertTo-MigItalianDate $st.Licenza.scadenza))"; $ui.lblLicenseHint.Text = 'Trasferimento completo sbloccato senza limiti.' }
+            default   { $ui.lblLicense.Text = 'Licenza: Gratis (inventario software, controllo versioni, rapporto di migrazione)'; $ui.lblLicenseHint.Text = "Il trasferimento completo richiede Casa (39,90 euro, 1 migrazione) o Tecnico (99 euro/anno). $($st.Motivo)" }
+        }
+    } catch { $ui.lblLicense.Text = "Licenza: verifica non riuscita ($($_.Exception.Message))" }
+}
+function Test-TransferAllowed([string]$Azione) {
+    Update-LicenseLabel
+    if ($script:LicenseState -and $script:LicenseState.Livello -in 'casa', 'tecnico') { return $true }
+    [System.Windows.MessageBox]::Show("L'azione '$Azione' richiede una licenza Casa o Tecnico.`n`nCon il livello Gratis puoi: caricare l'inventario software, controllare le versioni sul PC di destinazione e generare il rapporto di migrazione.`n`nCasa: 39,90 euro una tantum (1 migrazione, re-import sullo stesso PC per 30 giorni).`nTecnico: 99 euro/anno (migrazioni illimitate).`nBundle con VM ClearCheck: Casa 59,90 euro, Tecnico 129 euro/anno.`n`nDopo l'acquisto importa il file .lic con il pulsante 'Importa licenza .lic' nella prima schermata.", 'Licenza richiesta', 'OK', 'Information') | Out-Null
+    return $false
+}
+function Load-SoftwareInventory {
+    $ui.btnLoadSoftware.IsEnabled = $false; $ui.lblSoftwareInfo.Text = 'Lettura inventario in corso...'
+    $Window.Dispatcher.Invoke([action]{}, 'Background')
+    try {
+        $root = $null; if ($ui.chkOffline.IsChecked) { $root = $ui.txtOfflineRoot.Text.Trim() }
+        $apps = @(Get-MigInstalledApps -OfflineRoot $root)
+        $ui.pnlSoftware.Children.Clear()
+        foreach ($a in $apps) {
+            $tip = "Versione: $($a.Versione)`nProduttore: $($a.Produttore)`nAmbito: $($a.Ambito) $($a.Architettura) bit"
+            if (-not $a.Trasferibile) { $tip += "`nEscluso di default: $($a.MotivoEsclusione)" }
+            [void]$ui.pnlSoftware.Children.Add((New-Check $a.Chiave ("{0}  {1}" -f $a.Nome, $a.Versione) ([bool]$a.Selezionato) $tip))
+        }
+        $sel = @($apps | Where-Object Selezionato).Count
+        $ui.lblSoftwareInfo.Text = "Inventario: $($apps.Count) programmi, $sel selezionati per il trasferimento (runtime/driver esclusi). La selezione viene salvata nel pacchetto."
+    } catch { $ui.lblSoftwareInfo.Text = "Inventario non riuscito: $($_.Exception.Message)" }
+    $ui.btnLoadSoftware.IsEnabled = $true
+}
+function Show-SoftwareCheck {
+    $pkg = $ui.txtImportPkg.Text.Trim()
+    if (-not $pkg -or -not (Show-Manifest $pkg)) { [System.Windows.MessageBox]::Show('Seleziona prima un pacchetto valido.', 'VM Migration Suite') | Out-Null; return }
+    $ui.btnCheckSoftware.IsEnabled = $false; $ui.lblSoftwareCheck.Text = 'Controllo in corso...'
+    $Window.Dispatcher.Invoke([action]{}, 'Background')
+    try {
+        $source = Get-MigPackageSoftware -PackagePath $pkg
+        if ($null -eq $source) { $ui.lblSoftwareCheck.Text = 'Il pacchetto non contiene un inventario software.'; $ui.btnCheckSoftware.IsEnabled = $true; return }
+        $selected = @($source | Where-Object Selezionato)
+        $dest = @(Get-MigInstalledApps)
+        $rows = @(Get-MigSoftwareCheck -SourceApps $selected -DestApps $dest)
+        $ui.lvSoftware.Items.Clear()
+        foreach ($r in $rows) {
+            $scelta = if ($r.AzioneConsigliata -eq 'Aggiorna') { 'Aggiorna' } else { 'Lascia' }
+            [void]$ui.lvSoftware.Items.Add([pscustomobject]@{ Nome = $r.Nome; VersioneSorgente = $r.VersioneSorgente; VersioneDestinazione = $(if ($r.VersioneDestinazione) { $r.VersioneDestinazione } else { '(assente)' }); Stato = $r.Stato; Scelta = $scelta })
+        }
+        $counts = $rows | Group-Object Stato | ForEach-Object { "{0}: {1}" -f $_.Name, $_.Count }
+        $ui.lblSoftwareCheck.Text = "Controllo completato su $($rows.Count) programmi ($($counts -join ', ')). Le scelte valgono per l'importazione; nessun downgrade automatico."
+    } catch { $ui.lblSoftwareCheck.Text = "Controllo non riuscito: $($_.Exception.Message)" }
+    $ui.btnCheckSoftware.IsEnabled = $true
+}
+function Get-SoftwareChoices {
+    $choices = @{}
+    foreach ($item in $ui.lvSoftware.Items) { if ($item.Scelta) { $choices[[string]$item.Nome] = [string]$item.Scelta } }
+    return $choices
 }
 
 # --- Esecuzione in background (runspace) --------------------------------------------------------
@@ -260,7 +322,7 @@ function Start-Work([scriptblock]$Work, [hashtable]$WorkArgs) {
 # Lavori -----------------------------------------------------------------------------------------
 $WorkExport = {
     param($a)
-    $r = Start-MigExport -UserProfile $a.Profile -Destination $a.Dest -DataSetIds $a.DataSets -RegistrySetIds $a.RegSets -ExtraFolders $a.Extra -IncludeSettings $a.Settings -IncludeRegistry ($a.RegSets.Count -gt 0) -OfflineRoot $a.OfflineRoot
+    $r = Start-MigExport -UserProfile $a.Profile -Destination $a.Dest -DataSetIds $a.DataSets -RegistrySetIds $a.RegSets -ExtraFolders $a.Extra -IncludeSettings $a.Settings -IncludeRegistry ($a.RegSets.Count -gt 0) -OfflineRoot $a.OfflineRoot -SoftwareSelection $a.SoftwareSelection
     if ($a.SendHost) {
         Write-MigLog -Level STEP -Message "Invio del pacchetto a $($a.SendHost)..."
         Send-MigPackage -PackagePath $r.Pacchetto -TargetHost $a.SendHost -Port $a.SendPort -Code $a.SendCode
@@ -270,7 +332,7 @@ $WorkExport = {
 $WorkImport = {
     param($a)
     if ($a.NewUser) { New-MigLocalUser -Name $a.NewUser -Password $a.NewPassword -FullName $a.NewFullName -Administrator $a.NewAdmin | Out-Null; $a.Target = $a.NewUser }
-    return Start-MigImport -PackagePath $a.Pkg -TargetUser $a.Target -DataSetIds $a.DataSets -SkipNewer $a.SkipNewer -RestoreRegistry $a.Registry -RestoreWiFi $a.Wifi -RestorePrinters $a.Printers -RestoreDrives $a.Drives -RestoreWallpaper $a.Wallpaper -FixPermissions $a.Acl -RestoreOutlookProfile $a.OutlookProfile
+    return Start-MigImport -PackagePath $a.Pkg -TargetUser $a.Target -DataSetIds $a.DataSets -SkipNewer $a.SkipNewer -RestoreRegistry $a.Registry -RestoreWiFi $a.Wifi -RestorePrinters $a.Printers -RestoreDrives $a.Drives -RestoreWallpaper $a.Wallpaper -FixPermissions $a.Acl -RestoreOutlookProfile $a.OutlookProfile -InstallSoftware $a.InstallSoftware -SoftwareChoices $a.SoftwareChoices
 }
 $WorkReceive = {
     param($a)
@@ -319,6 +381,7 @@ function Complete-Run {
 function Start-Mode {
     switch ($script:Mode) {
         'Export' {
+            if (-not (Test-TransferAllowed 'Esportazione con dati utente')) { return }
             $p = Get-SelectedProfile
             if (-not $p) { [System.Windows.MessageBox]::Show('Seleziona un profilo da esportare.', 'VM Migration Suite') | Out-Null; return }
             $dest = $ui.txtExportDest.Text.Trim()
@@ -326,18 +389,21 @@ function Start-Mode {
             if (-not (Test-Path -LiteralPath $dest)) { try { New-Item -ItemType Directory -Path $dest -Force | Out-Null } catch { [System.Windows.MessageBox]::Show("Impossibile creare $dest", 'VM Migration Suite') | Out-Null; return } }
             $ds = Get-CheckedTags $ui.pnlDataSets
             if ($ds.Count -eq 0) { [System.Windows.MessageBox]::Show('Seleziona almeno un gruppo di dati.', 'VM Migration Suite') | Out-Null; return }
-            $opts = @{ Profile = $p; Dest = $dest; DataSets = $ds; RegSets = (Get-CheckedTags $ui.pnlRegistrySets); Extra = @($ui.lstExtra.Items); Settings = [bool]$ui.chkSettings.IsChecked; OfflineRoot = $(if ($ui.chkOffline.IsChecked) { $ui.txtOfflineRoot.Text.Trim() } else { $null }) }
+            $swSel = $null; if ($ui.pnlSoftware.Children.Count -gt 0) { $swSel = Get-CheckedTags $ui.pnlSoftware }
+            $opts = @{ Profile = $p; Dest = $dest; DataSets = $ds; RegSets = (Get-CheckedTags $ui.pnlRegistrySets); Extra = @($ui.lstExtra.Items); Settings = [bool]$ui.chkSettings.IsChecked; SoftwareSelection = $swSel; OfflineRoot = $(if ($ui.chkOffline.IsChecked) { $ui.txtOfflineRoot.Text.Trim() } else { $null }) }
             if ($ui.chkSendAfter.IsChecked) {
-                if (-not $ui.txtSendAfterHost.Text.Trim() -or $ui.txtSendAfterCode.Text.Trim().Length -ne 6) { [System.Windows.MessageBox]::Show('Per inviare via rete servono PC/IP di destinazione e codice a 6 cifre.', 'VM Migration Suite') | Out-Null; return }
+                if (-not $ui.txtSendAfterHost.Text.Trim()) { [System.Windows.MessageBox]::Show('Per inviare via rete servono PC/IP di destinazione e codice di accoppiamento.', 'VM Migration Suite') | Out-Null; return }
+                try { $null = ConvertTo-MigNormalizedCode $ui.txtSendAfterCode.Text } catch { [System.Windows.MessageBox]::Show('Codice di accoppiamento non valido: servono 12 caratteri (formato XXXX-XXXX-XXXX).', 'VM Migration Suite') | Out-Null; return }
                 $opts.SendHost = $ui.txtSendAfterHost.Text.Trim(); $opts.SendCode = $ui.txtSendAfterCode.Text.Trim(); $opts.SendPort = 8888
             }
             Set-Step 3; $ui.lblRunTitle.Text = "Esportazione di $($p.Account)"
             Start-Work $WorkExport $opts
         }
         'Import' {
+            if (-not (Test-TransferAllowed 'Importazione')) { return }
             $pkg = $ui.txtImportPkg.Text.Trim()
             if (-not $pkg -or -not (Show-Manifest $pkg)) { [System.Windows.MessageBox]::Show('Seleziona un pacchetto valido.', 'VM Migration Suite') | Out-Null; return }
-            $opts = @{ Pkg = $pkg; DataSets = (Get-CheckedTags $ui.pnlImportSets); SkipNewer = [bool]$ui.chkImpSkipNewer.IsChecked; Registry = [bool]$ui.chkImpRegistry.IsChecked; Wifi = [bool]$ui.chkImpWifi.IsChecked; Printers = [bool]$ui.chkImpPrinters.IsChecked; Drives = [bool]$ui.chkImpDrives.IsChecked; Wallpaper = [bool]$ui.chkImpWallpaper.IsChecked; Acl = [bool]$ui.chkImpAcl.IsChecked; OutlookProfile = [bool]$ui.chkImpOutlookProfile.IsChecked }
+            $opts = @{ Pkg = $pkg; DataSets = (Get-CheckedTags $ui.pnlImportSets); SkipNewer = [bool]$ui.chkImpSkipNewer.IsChecked; Registry = [bool]$ui.chkImpRegistry.IsChecked; Wifi = [bool]$ui.chkImpWifi.IsChecked; Printers = [bool]$ui.chkImpPrinters.IsChecked; Drives = [bool]$ui.chkImpDrives.IsChecked; Wallpaper = [bool]$ui.chkImpWallpaper.IsChecked; Acl = [bool]$ui.chkImpAcl.IsChecked; OutlookProfile = [bool]$ui.chkImpOutlookProfile.IsChecked; InstallSoftware = [bool]$ui.chkImpInstallSoftware.IsChecked; SoftwareChoices = (Get-SoftwareChoices) }
             if ($ui.rbTargetNew.IsChecked) {
                 $n = $ui.txtNewUser.Text.Trim()
                 if (-not $n -or $n -notmatch '^[^\\/:*?"<>|\[\]=,+;@]{1,20}$') { [System.Windows.MessageBox]::Show('Nome utente non valido (max 20 caratteri, senza simboli speciali).', 'VM Migration Suite') | Out-Null; return }
@@ -355,18 +421,20 @@ function Start-Mode {
             Start-Work $WorkImport $opts
         }
         'Receive' {
+            if (-not (Test-TransferAllowed 'Ricezione via rete')) { return }
             $dest = $ui.txtRecvDest.Text.Trim(); $port = 0
             if (-not $dest) { [System.Windows.MessageBox]::Show('Indica la cartella di destinazione.', 'VM Migration Suite') | Out-Null; return }
             if (-not [int]::TryParse($ui.txtRecvPort.Text, [ref]$port) -or $port -lt 1024 -or $port -gt 65535) { [System.Windows.MessageBox]::Show('Porta non valida (1024-65535).', 'VM Migration Suite') | Out-Null; return }
-            Set-Step 3; $ui.lblRunTitle.Text = "In ascolto - codice $($ui.lblPairCode.Text)"
+            Set-Step 3; $ui.lblRunTitle.Text = "In ascolto sulla rete locale"
             Start-Work $WorkReceive @{ Dest = $dest; Port = $port; Code = $ui.lblPairCode.Text }
         }
         'Send' {
+            if (-not (Test-TransferAllowed 'Invio via rete')) { return }
             $pkg = $ui.txtSendPkg.Text.Trim(); $port = 0
             if (-not $pkg -or -not (Test-Path -LiteralPath (Join-Path $pkg 'manifest.json'))) { [System.Windows.MessageBox]::Show('Seleziona una cartella pacchetto valida (con manifest.json).', 'VM Migration Suite') | Out-Null; return }
             $h = [string]$ui.cmbSendHost.Text; $h = ($h -split '\s')[0].Trim()
             if (-not $h) { [System.Windows.MessageBox]::Show('Indica il PC di destinazione (nome o IP).', 'VM Migration Suite') | Out-Null; return }
-            if ($ui.txtSendCode.Text.Trim().Length -ne 6) { [System.Windows.MessageBox]::Show('Inserisci il codice a 6 cifre mostrato sul PC di destinazione.', 'VM Migration Suite') | Out-Null; return }
+            try { $null = ConvertTo-MigNormalizedCode $ui.txtSendCode.Text } catch { [System.Windows.MessageBox]::Show('Inserisci il codice di accoppiamento (12 caratteri, formato XXXX-XXXX-XXXX) mostrato sul PC di destinazione.', 'VM Migration Suite') | Out-Null; return }
             if (-not [int]::TryParse($ui.txtSendPort.Text, [ref]$port)) { $port = 8888 }
             Set-Step 3; $ui.lblRunTitle.Text = "Invio a $h"
             Start-Work $WorkSend @{ Pkg = $pkg; Host = $h; Port = $port; Code = $ui.txtSendCode.Text.Trim() }
@@ -396,6 +464,32 @@ $ui.btnImportNow.Add_Click({
     $ui.txtImportPkg.Text = $script:ReceivedPackage
     Set-Step 2
     Show-Manifest $script:ReceivedPackage | Out-Null
+})
+
+# Licenza e software
+$ui.btnImportLicense.Add_Click({
+    $dlg = New-Object Microsoft.Win32.OpenFileDialog
+    $dlg.Filter = 'Licenze VM (*.lic)|*.lic|Tutti i file (*.*)|*.*'
+    $dlg.Title = 'Seleziona il file di licenza .lic'
+    if ($dlg.ShowDialog()) {
+        try { $imp = Import-MigLicense -Path $dlg.FileName; Update-LicenseLabel; [System.Windows.MessageBox]::Show("Licenza importata: livello Migration $($imp.Dati.livelli.migration) ($($imp.Dati.nome)).", 'VM Migration Suite') | Out-Null }
+        catch { [System.Windows.MessageBox]::Show("Licenza non valida: $($_.Exception.Message)", 'VM Migration Suite') | Out-Null }
+    }
+})
+$ui.btnLoadSoftware.Add_Click({ Load-SoftwareInventory })
+$ui.btnCheckSoftware.Add_Click({ Show-SoftwareCheck })
+$ui.btnReport.Add_Click({
+    $p = Get-SelectedProfile; if (-not $p) { [System.Windows.MessageBox]::Show('Seleziona un profilo.', 'VM Migration Suite') | Out-Null; return }
+    $dest = $ui.txtExportDest.Text.Trim(); if (-not $dest) { [System.Windows.MessageBox]::Show('Indica la cartella di destinazione.', 'VM Migration Suite') | Out-Null; return }
+    $ui.btnReport.IsEnabled = $false; $ui.lblEstimate.Text = 'Generazione rapporto in corso...'
+    $Window.Dispatcher.Invoke([action]{}, 'Background')
+    try {
+        $out = Join-Path $dest 'RapportoMigrazione'
+        $rep = New-MigMigrationReport -ProfilePath $p.Percorso -DataSetIds (Get-CheckedTags $ui.pnlDataSets) -OutFolder $out
+        $ui.lblEstimate.Text = "Rapporto gratuito generato: $($rep.Html)"
+        Start-Process $rep.Html
+    } catch { $ui.lblEstimate.Text = "Rapporto non riuscito: $($_.Exception.Message)" }
+    $ui.btnReport.IsEnabled = $true
 })
 
 # Export
@@ -455,6 +549,7 @@ $Window.Add_Closing({
     }
 })
 
+Update-LicenseLabel
 Set-Step 1
 [void]$Window.ShowDialog()
 } catch {

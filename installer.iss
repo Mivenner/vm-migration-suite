@@ -1,6 +1,6 @@
 ; VM Migration Suite - Inno Setup 6
 #ifndef MyAppVersion
-  #define MyAppVersion "3.0.0"
+  #define MyAppVersion "3.2.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "dist"
@@ -26,6 +26,7 @@ SolidCompression=yes
 PrivilegesRequired=admin
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
+LicenseFile={#SourceDir}\LICENSE
 MinVersion=10.0
 DisableProgramGroupPage=yes
 
@@ -44,6 +45,8 @@ Source: "{#SourceDir}\GUI.xaml";                DestDir: "{app}"; Flags: ignorev
 Source: "{#SourceDir}\logo.png";                DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\app.ico";                 DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\README.md";               DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\LICENSE";                 DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\RELEASE-NOTES.md";        DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\Avvia-CLI.cmd";           DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
