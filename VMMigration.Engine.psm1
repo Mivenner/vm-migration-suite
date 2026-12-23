@@ -1723,7 +1723,7 @@ function Start-MigImport {
                 if (-not (Test-Path -LiteralPath $dPath -PathType Container)) { $importErrors.Add("Pacchetto driver referenziato mancante: $pkgName"); continue }
                 Assert-MigNoReparsePath -Root $PackagePath -Path $dPath -What 'Pacchetto driver'
                 $infs = @(Get-ChildItem -LiteralPath $dPath -Filter *.inf -File -Force)
-                if ($infs.Count -ne 1) { $importErrors.Add("Pacchetto driver $pkgName: atteso un solo INF, trovati $($infs.Count)"); continue }
+                if ($infs.Count -ne 1) { $importErrors.Add("Pacchetto driver ${pkgName}: atteso un solo INF, trovati $($infs.Count)"); continue }
                 $inf = $infs[0]; Assert-MigNoReparsePath -Root $PackagePath -Path $inf.FullName -What 'Driver INF'
                 $o = & pnputil.exe /add-driver "$($inf.FullName)" /install 2>&1
                 Write-MigLog ("Driver stampante {0}: pnputil codice {1}" -f $pkgName, $LASTEXITCODE)
