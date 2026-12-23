@@ -48,7 +48,7 @@ Ho smontato `Windows_Migration_Suite_Installer_v10.zip` (6 file: `MigrationEngin
 
 - Password dei browser e credenziali salvate: cifrate con DPAPI dell'utente di origine → non migrabili da nessun tool che non conosca la password originale. Soluzione: sincronizzazione account Google/Microsoft o esportazione CSV dal browser prima della migrazione.
 - Programmi: non vengono installati; il pacchetto contiene `apps.csv` e `winget.json` (`winget import -i winget.json`).
-- Account Outlook: i profili MAPI vengono ripristinati dal registro ma la password va reinserita; OST esclusi di proposito (si rigenerano).
+- Account Outlook: i profili MAPI NON vengono ripristinati dal registro per impostazione predefinita (Outlook li ricrea con autodiscover; opzione `-OutlookProfile` per importarli tra PC con la stessa versione di Office); firme, PST e completamento automatico vengono migrati, la password va reinserita; OST esclusi di proposito (si rigenerano).
 - Licenze applicative legate all'hardware (Adobe, AutoCAD, Office a licenza perpetua) vanno disattivate sul vecchio PC.
 - Export dell'utente attualmente connesso: possibile ma meglio da un secondo account amministratore o da WinPE per evitare file aperti.
 
